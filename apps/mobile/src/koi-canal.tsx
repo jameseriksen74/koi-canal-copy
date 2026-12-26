@@ -14,7 +14,7 @@ import { layoutFor } from "./layout";
 import { Scene, TEXT_SIZE } from "./scene";
 import { Sound } from "./sound";
 import { color, font } from "./theme";
-import { Button, Card, Lives, Words } from "./ui";
+import { Button, Card, Lives, Pad, Words } from "./ui";
 
 declare const global: { SkiaViewApi: ISkiaViewApi };
 
@@ -23,6 +23,8 @@ interface Hud { score: number; lives: number; level: number; ready: boolean }
 
 const STEP = 1000 / TICKS_PER_SECOND;
 const SWIPE = 16;
+/** How long the list ignores touches after a game, as thumbs may still be on the pad. */
+const SETTLE = 1000;
 const START_HUD: Hud = { score: 0, lives: 3, level: 1, ready: true };
 
 const store = {
@@ -36,6 +38,7 @@ export function KoiCanal() {
   const game = useRef(new RecordedGame(1));
   const runId = useRef<string | null>(null);
   const screenRef = useRef<Screen>("title");
+  const endedAt = useRef(-SETTLE);
 
   const [screen, setScreenState] = useState<Screen>("title");
   const [hud, setHud] = useState<Hud>(START_HUD);
@@ -151,6 +154,7 @@ export function KoiCanal() {
         }
         if (g.phase === "over") {
           owed = 0;
+          endedAt.current = now;
           setScreen("over");
           setBest((old) => {
             const top = Math.max(old, g.score);
@@ -213,6 +217,7 @@ export function KoiCanal() {
 
   // A reported name disappears here at once, whether or not the server agrees.
   const report = (s: Score) => {
+    if (performance.now() - endedAt.current < SETTLE) return;
     const send = async () => {
       const next = [...hidden, s.id];
       setHidden(next);
@@ -237,18 +242,14 @@ export function KoiCanal() {
 
   const masthead = (
     <View style={[styles.masthead, !stacked && styles.mastheadBeside, wide && styles.mastheadWide]}>
-      <Words accessibilityRole="header" style={[styles.title, layout.shape === "sideways" && styles.titleSideways, wide && styles.titleWide]}>Koi Canal</Words>
+      <View style={[styles.row, !stacked && styles.rowBeside]}>
+        <Words accessibilityRole="header" style={[styles.title, layout.shape === "sideways" && styles.titleSideways, wide && styles.titleWide]}>Koi Canal</Words>
+        <Lives count={hud.lives} />
+      </View>
       <View style={[styles.tally, wide && styles.tallyWide]}>
         <Tally name="Score" value={hud.score} big={wide} />
         <Tally name="Best" value={Math.max(best, hud.score)} />
         <Tally name="Pond" value={hud.level} />
-      </View>
-      <View style={[styles.row, !stacked && styles.rowBeside]}>
-        <Lives count={hud.lives} />
-        <View style={styles.controls}>
-          <Button label={screen === "paused" ? "Resume" : "Pause"} onPress={togglePause} disabled={!active} />
-          <Button label={muted ? "Sound off" : "Sound on"} onPress={toggleMute} selected={muted} />
-        </View>
       </View>
     </View>
   );
@@ -266,7 +267,7 @@ export function KoiCanal() {
           <Card width={cardWidth} tight={!stacked && !wide}>
             <Words>Eat every grain of rice. Don’t let the turtles catch you. A lotus sends them into their shells, so you can knock them home for points.</Words>
             <Button main label={screen === "starting" ? "Filling the pond" : "Start swimming"} onPress={start} disabled={screen === "starting"} />
-            <Words style={styles.hint}>Swipe anywhere to steer</Words>
+            <Words style={styles.hint}>Swipe anywhere, or use the arrows</Words>
           </Card>
         )}
         {screen === "paused" && (
@@ -310,9 +311,24 @@ export function KoiCanal() {
     </View>
   );
 
+  const pad = (
+    <Pad
+      keySize={layout.key}
+      muted={muted}
+      onMute={toggleMute}
+      onPause={togglePause}
+      onSteer={(dir) => game.current.steer(dir)}
+      paused={screen === "paused"}
+      width={stacked ? Math.min(420, layout.board - 32) : layout.side}
+    />
+  );
+
   const list = (
     <View style={stacked ? { width: layout.board, paddingHorizontal: 16 } : undefined}>
-      <Words accessibilityRole="header" style={styles.listTitle}>Top scores</Words>
+      <View style={styles.listHead}>
+        <Words accessibilityRole="header" style={styles.listTitle}>Top scores</Words>
+        <Button label={muted ? "Sound off" : "Sound on"} onPress={toggleMute} selected={muted} />
+      </View>
       {listed?.length ? (
         <>
           {listed.map((s) => (
@@ -321,7 +337,6 @@ export function KoiCanal() {
               accessibilityHint="Reports this name"
               accessibilityLabel={`${s.place}. ${s.name}, ${count(s.score)} points`}
               accessibilityRole="button"
-              disabled={active}
               onPress={() => report(s)}
               style={({ pressed }) => [styles.line, pressed && styles.pressed]}
             >
@@ -341,8 +356,8 @@ export function KoiCanal() {
         <Words>{scores ? "No scores yet. The first one is yours to set." : "Loading the list"}</Words>
       )}
       <View style={styles.links}>
-        <PageLink label="Privacy" page="privacy" disabled={active} />
-        <PageLink label="Support" page="support" disabled={active} />
+        <PageLink label="Privacy" page="privacy" />
+        <PageLink label="Support" page="support" />
       </View>
     </View>
   );
@@ -359,7 +374,7 @@ export function KoiCanal() {
         >
           <View style={{ width: layout.board }}>{masthead}</View>
           {board}
-          {!active && list}
+          {active ? pad : list}
         </ScrollView>
       ) : (
         <ScrollView
@@ -369,9 +384,9 @@ export function KoiCanal() {
           scrollEnabled={!active}
         >
           <View style={{ width: layout.side, height: boardHeight }}>
-            <ScrollView contentContainerStyle={styles.sideContent} scrollEnabled={!active} showsVerticalScrollIndicator={false}>
+            <ScrollView contentContainerStyle={[styles.sideContent, active && styles.sidePlaying]} scrollEnabled={!active} showsVerticalScrollIndicator={false}>
               {masthead}
-              {(wide || !active) && list}
+              {active ? pad : list}
             </ScrollView>
           </View>
           {board}
@@ -381,9 +396,9 @@ export function KoiCanal() {
   );
 }
 
-function PageLink({ label, page, disabled }: { label: string; page: string; disabled: boolean }) {
+function PageLink({ label, page }: { label: string; page: string }) {
   return (
-    <Pressable accessibilityRole="link" disabled={disabled} hitSlop={8} onPress={() => void Linking.openURL(`${SERVER}/${page}`)} style={styles.link}>
+    <Pressable accessibilityRole="link" hitSlop={8} onPress={() => void Linking.openURL(`${SERVER}/${page}`)} style={styles.link}>
       <Words style={styles.linkText}>{label}</Words>
     </Pressable>
   );
@@ -405,6 +420,7 @@ const styles = StyleSheet.create({
   stack: { flexGrow: 1, alignItems: "center", gap: 12 },
   beside: { flexGrow: 1, flexDirection: "row", alignItems: "center", justifyContent: "center" },
   sideContent: { gap: 24 },
+  sidePlaying: { flexGrow: 1, justifyContent: "space-between" },
   masthead: { gap: 8, paddingHorizontal: 16, paddingTop: 8 },
   mastheadBeside: { paddingHorizontal: 0 },
   mastheadWide: { gap: 20, paddingTop: 16 },
@@ -419,7 +435,6 @@ const styles = StyleSheet.create({
   tallyBig: { fontSize: 40, lineHeight: 48 },
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   rowBeside: { flexDirection: "column", alignItems: "flex-start", gap: 10 },
-  controls: { flexDirection: "row", gap: 8 },
   over: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center" },
   sign: {
     position: "absolute",
@@ -450,7 +465,8 @@ const styles = StyleSheet.create({
   },
   strong: { fontFamily: font.bold },
   error: { color: color.mine, fontFamily: font.bold },
-  listTitle: { fontFamily: font.display, fontSize: 18, lineHeight: 24, marginBottom: 8 },
+  listTitle: { fontFamily: font.display, fontSize: 18, lineHeight: 24 },
+  listHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 4 },
   line: { flexDirection: "row", gap: 12, paddingVertical: 6, borderBottomWidth: 2, borderBottomColor: color.rake },
   place: { width: 22, color: color.soft, fontVariant: ["tabular-nums"] },
   who: { flex: 1 },
