@@ -1,6 +1,6 @@
 import { RULES_VERSION, type InputLog } from "@koi/engine";
 
-const SERVER = process.env.EXPO_PUBLIC_API_URL ?? "https://koi.tethadam.com";
+export const SERVER = process.env.EXPO_PUBLIC_API_URL ?? "https://koi.tethadam.com";
 
 export interface Score { id: number; name: string; score: number; level: number }
 export interface Run { runId: string | null; seed: number }
@@ -41,4 +41,8 @@ export async function topScores(): Promise<Score[]> {
 
 export function saveScore(runId: string, name: string, inputs: InputLog) {
   return request<{ id: number; rank: number; scores: Score[] }>("/api/scores", 15_000, { runId, name, inputs });
+}
+
+export function reportScore(id: number) {
+  return request<{ ok: true }>("/api/scores/report", 10_000, { id });
 }

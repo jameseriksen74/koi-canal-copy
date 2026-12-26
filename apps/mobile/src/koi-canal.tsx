@@ -4,11 +4,12 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { SkiaPictureView, useFont, type ISkiaViewApi } from "@shopify/react-native-skia";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AccessibilityInfo, AppState, PixelRatio, ScrollView, StyleSheet, TextInput, View, useWindowDimensions,
+  AccessibilityInfo, Alert, AppState, Linking, PixelRatio, Pressable, ScrollView, StyleSheet, TextInput, View,
+  useWindowDimensions,
   type GestureResponderEvent,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ServerError, requestRun, saveScore, topScores, type Score } from "./api";
+import { SERVER, ServerError, reportScore, requestRun, saveScore, topScores, type Score } from "./api";
 import { layoutFor } from "./layout";
 import { Scene, TEXT_SIZE } from "./scene";
 import { Sound } from "./sound";
@@ -42,6 +43,7 @@ export function KoiCanal() {
   const [muted, setMuted] = useState(false);
   const [name, setName] = useState("");
   const [scores, setScores] = useState<Score[] | null>(null);
+  const [hidden, setHidden] = useState<number[]>([]);
   const [scoresFailed, setScoresFailed] = useState(false);
   const [saving, setSaving] = useState<"no" | "busy" | "done">("no");
   const [saveError, setSaveError] = useState("");
@@ -70,6 +72,7 @@ export function KoiCanal() {
     loadScores();
     void store.get("best").then((v) => setBest(Number(v) || 0));
     void store.get("name").then((v) => setName(v ?? ""));
+    void store.get("hidden").then((v) => setHidden(v ? v.split(",").map(Number) : []));
     void store.get("muted").then((v) => {
       sound.muted = v === "1";
       setMuted(sound.muted);
@@ -208,6 +211,25 @@ export function KoiCanal() {
     }
   };
 
+  // A reported name disappears here at once, whether or not the server agrees.
+  const report = (s: Score) => {
+    const send = async () => {
+      const next = [...hidden, s.id];
+      setHidden(next);
+      store.set("hidden", next.join(","));
+      try {
+        await reportScore(s.id);
+      } catch {
+        Alert.alert("The report was not sent", "The score is hidden on this device. To have it checked, write to us from the Support page.");
+      }
+    };
+    Alert.alert(`Report “${s.name}”?`, "This score will be hidden on this device, and we will check the name.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Report and hide", style: "destructive", onPress: () => void send() },
+    ]);
+  };
+
+  const listed = scores?.map((s, i) => ({ ...s, place: i + 1 })).filter((s) => !hidden.includes(s.id));
   const active = screen === "playing" || screen === "paused";
   const stacked = layout.shape === "stacked";
   const wide = layout.shape === "wide";
@@ -291,14 +313,25 @@ export function KoiCanal() {
   const list = (
     <View style={stacked ? { width: layout.board, paddingHorizontal: 16 } : undefined}>
       <Words accessibilityRole="header" style={styles.listTitle}>Top scores</Words>
-      {scores?.length ? (
-        scores.map((s, i) => (
-          <View key={s.id} style={styles.line}>
-            <Words style={styles.place}>{i + 1}</Words>
-            <Words numberOfLines={1} style={[styles.who, s.id === mine?.id && styles.mine]}>{s.name}</Words>
-            <Words style={[styles.strong, s.id === mine?.id && styles.mine]}>{count(s.score)}</Words>
-          </View>
-        ))
+      {listed?.length ? (
+        <>
+          {listed.map((s) => (
+            <Pressable
+              key={s.id}
+              accessibilityHint="Reports this name"
+              accessibilityLabel={`${s.place}. ${s.name}, ${count(s.score)} points`}
+              accessibilityRole="button"
+              disabled={active}
+              onPress={() => report(s)}
+              style={({ pressed }) => [styles.line, pressed && styles.pressed]}
+            >
+              <Words style={styles.place}>{s.place}</Words>
+              <Words numberOfLines={1} style={[styles.who, s.id === mine?.id && styles.mine]}>{s.name}</Words>
+              <Words style={[styles.strong, s.id === mine?.id && styles.mine]}>{count(s.score)}</Words>
+            </Pressable>
+          ))}
+          <Words style={[styles.hint, styles.below]}>Tap a score to report its name.</Words>
+        </>
       ) : scoresFailed ? (
         <View style={styles.failed}>
           <Words>The list could not be loaded.</Words>
@@ -307,6 +340,10 @@ export function KoiCanal() {
       ) : (
         <Words>{scores ? "No scores yet. The first one is yours to set." : "Loading the list"}</Words>
       )}
+      <View style={styles.links}>
+        <PageLink label="Privacy" page="privacy" disabled={active} />
+        <PageLink label="Support" page="support" disabled={active} />
+      </View>
     </View>
   );
 
@@ -341,6 +378,14 @@ export function KoiCanal() {
         </ScrollView>
       )}
     </View>
+  );
+}
+
+function PageLink({ label, page, disabled }: { label: string; page: string; disabled: boolean }) {
+  return (
+    <Pressable accessibilityRole="link" disabled={disabled} hitSlop={8} onPress={() => void Linking.openURL(`${SERVER}/${page}`)} style={styles.link}>
+      <Words style={styles.linkText}>{label}</Words>
+    </Pressable>
   );
 }
 
@@ -410,5 +455,10 @@ const styles = StyleSheet.create({
   place: { width: 22, color: color.soft, fontVariant: ["tabular-nums"] },
   who: { flex: 1 },
   mine: { color: color.mine, fontFamily: font.bold },
+  pressed: { opacity: 0.6 },
+  below: { marginTop: 8 },
+  links: { flexDirection: "row", gap: 24, marginTop: 4 },
+  link: { minHeight: 44, justifyContent: "center" },
+  linkText: { fontFamily: font.bold, textDecorationLine: "underline" },
   failed: { gap: 10, alignItems: "flex-start" },
 });
